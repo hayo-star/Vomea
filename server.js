@@ -10,7 +10,25 @@ const products = [
 ];
 
 const express = require("express");
-const fs = require("fs");
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync("vomea.db");
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    total INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL,
+    product_name TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id)
+  );
+`);
+
+console.log("Database ready");
 const app = express();
 app.use(express.static("public"));
 app.use(express.json());
@@ -31,37 +49,45 @@ app.get("/products/count", function (req, res) {
     res.json({ count: products.length });
 });
 
-const ORDERS_FILE = "orders.json";
+app.post("/orders", (req, res) => {
+  const { items, total } = req.body;
 
-function loadOrders() {
-    if (!fs.existsSync(ORDERS_FILE)) {
-        return [];
-    }
-    const text = fs.readFileSync(ORDERS_FILE, "utf8");
-    return JSON.parse(text);
-}
+  const insertOrder = db.prepare("INSERT INTO orders (total) VALUES (?)");
+  const result = insertOrder.run(total);
+  const orderId = Number(result.lastInsertRowid);
 
-function saveOrders(orders) {
-    fs.writeFileSync(ORDERS_FILE, JSON.stringify(orders, null, 2));
-}
+  const insertItem = db.prepare(
+    "INSERT INTO order_items (order_id, product_name, price) VALUES (?, ?, ?)"
+  );
+  for (const item of items) {
+    insertItem.run(orderId, item.name, item.price);
+  }
 
-const orders = loadOrders();
-app.post("/orders", function (req, res) {
-    const order = {
-        id: orders.length + 1,
-        items: req.body.items,
-        total: req.body.total
-    };
-    orders.push(order);
-    saveOrders(orders);
-    res.json({ message: "Order received", orderId: order.id });
+  res.json({ message: "Order received", orderId });
 });
 
-app.get("/orders", function (req, res) {
-    res.json(orders);
+app.get("/db-orders", (req, res) => {
+  const rows = db.prepare(`
+    SELECT orders.id, orders.total, order_items.product_name, order_items.price
+    FROM orders
+    JOIN order_items ON order_items.order_id = orders.id
+  `).all();
+  res.json(rows);
 });
 
 app.listen(3000, function () {
-    console.log("Server running on port 3000");
+  console.log("Server running on http://localhost:3000");
 });
 
+app.get("/orders", (req, res) => {
+  const allOrders = db.prepare("SELECT * FROM orders").all();
+  const getItems = db.prepare(
+    "SELECT product_name, price FROM order_items WHERE order_id = ?"
+  );
+
+  for (const order of allOrders) {
+    order.items = getItems.all(order.id);
+  }
+
+  res.json(allOrders);
+});
