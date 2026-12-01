@@ -29,6 +29,26 @@ db.exec(`
 `);
 
 console.log("Database ready");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    image TEXT NOT NULL
+  );
+`);
+
+const existing = db.prepare("SELECT COUNT(*) AS count FROM products").get();
+
+if (existing.count === 0) {
+  const insertProduct = db.prepare(
+    "INSERT INTO products (name, price, image) VALUES (?, ?, ?)"
+  );
+  for (const p of products) {
+    insertProduct.run(p.name, p.price, p.image);
+  }
+  console.log("Products added to database");
+}
 const app = express();
 app.use(express.static("public"));
 app.use(express.json());
@@ -41,12 +61,35 @@ app.get("/about", function (req, res) {
     res.send("This is the about page of the Vomea server");
 });
 
-app.get("/products", function (req, res) {
-    res.json(products);
+app.get("/products", (req, res) => {
+  const rows = db.prepare("SELECT id, name, price, image FROM products").all();
+  res.json(rows);
 });
 
-app.get("/products/count", function (req, res) {
-    res.json({ count: products.length });
+app.delete("/products/:id", (req, res) => {
+  const result = db
+    .prepare("DELETE FROM products WHERE id = ?")
+    .run(req.params.id);
+
+  if (result.changes === 0) {
+    return res.status(404).json({ message: "Product not found" });
+  }
+  res.json({ message: "Product deleted" });
+});
+
+app.post("/products", (req, res) => {
+  const { name, price, image } = req.body;
+
+  const result = db
+    .prepare("INSERT INTO products (name, price, image) VALUES (?, ?, ?)")
+    .run(name, price, image);
+
+  res.json({ message: "Product added", productId: Number(result.lastInsertRowid) });
+});
+
+app.get("/products/count", (req, res) => {
+  const row = db.prepare("SELECT COUNT(*) AS count FROM products").get();
+  res.json({ count: row.count });
 });
 
 app.post("/orders", (req, res) => {
@@ -64,15 +107,6 @@ app.post("/orders", (req, res) => {
   }
 
   res.json({ message: "Order received", orderId });
-});
-
-app.get("/db-orders", (req, res) => {
-  const rows = db.prepare(`
-    SELECT orders.id, orders.total, order_items.product_name, order_items.price
-    FROM orders
-    JOIN order_items ON order_items.order_id = orders.id
-  `).all();
-  res.json(rows);
 });
 
 app.listen(3000, function () {
