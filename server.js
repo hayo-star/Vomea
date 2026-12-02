@@ -77,6 +77,19 @@ app.delete("/products/:id", (req, res) => {
   res.json({ message: "Product deleted" });
 });
 
+app.put("/products/:id", (req, res) => {
+  const { name, price, image } = req.body;
+
+  const result = db
+    .prepare("UPDATE products SET name = ?, price = ?, image = ? WHERE id = ?")
+    .run(name, price, image, req.params.id);
+
+  if (result.changes === 0) {
+    return res.status(404).json({ message: "Product not found" });
+  }
+  res.json({ message: "Product updated" });
+});
+
 app.post("/products", (req, res) => {
   const { name, price, image } = req.body;
 
