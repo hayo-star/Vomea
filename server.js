@@ -12,6 +12,7 @@ const products = [
 const express = require("express");
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync("vomea.db");
+const crypto = require("crypto");
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS orders (
@@ -26,6 +27,19 @@ db.exec(`
     price INTEGER NOT NULL,
     FOREIGN KEY (order_id) REFERENCES orders(id)
   );
+  CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
 `);
 
 console.log("Database ready");
@@ -66,7 +80,7 @@ app.get("/products", (req, res) => {
   res.json(rows);
 });
 
-app.delete("/products/:id", (req, res) => {
+app.delete("/products/:id", requireLogin, (req, res) => {
   const result = db
     .prepare("DELETE FROM products WHERE id = ?")
     .run(req.params.id);
@@ -77,7 +91,7 @@ app.delete("/products/:id", (req, res) => {
   res.json({ message: "Product deleted" });
 });
 
-app.put("/products/:id", (req, res) => {
+app.put("/products/:id", requireLogin, (req, res) => {
   const { name, price, image } = req.body;
 
   const result = db
@@ -90,7 +104,7 @@ app.put("/products/:id", (req, res) => {
   res.json({ message: "Product updated" });
 });
 
-app.post("/products", (req, res) => {
+app.post("/products", requireLogin, (req, res) => {
   const { name, price, image } = req.body;
 
   const result = db
@@ -122,8 +136,106 @@ app.post("/orders", (req, res) => {
   res.json({ message: "Order received", orderId });
 });
 
-app.listen(3000, function () {
-  console.log("Server running on http://localhost:3000");
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return salt + ":" + hash;
+}
+
+app.post("/register", (req, res) => {
+  const { name, email, password } = req.body;
+
+  if (!name || !email || !password || password.length < 8) {
+    return res.status(400).json({
+      message: "Name, email and a password of at least 8 characters are required"
+    });
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+
+  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(cleanEmail);
+  if (existing) {
+    return res.status(409).json({ message: "That email is already registered" });
+  }
+
+  const result = db
+    .prepare("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)")
+    .run(name, cleanEmail, hashPassword(password));
+
+  res.json({ message: "Account created", userId: Number(result.lastInsertRowid) });
+});
+
+function verifyPassword(password, stored) {
+  const [salt, hash] = stored.split(":");
+  const attempt = crypto.scryptSync(password, salt, 64);
+  return crypto.timingSafeEqual(attempt, Buffer.from(hash, "hex"));
+}
+
+app.post("/login", (req, res) => {
+  const { email, password } = req.body;
+
+  const user = db
+    .prepare("SELECT * FROM users WHERE email = ?")
+    .get((email || "").trim().toLowerCase());
+
+  if (!user || !verifyPassword(password || "", user.password_hash)) {
+    return res.status(401).json({ message: "Wrong email or password" });
+  }
+
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO sessions (token, user_id) VALUES (?, ?)").run(token, user.id);
+
+  res.setHeader(
+    "Set-Cookie",
+    `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`
+  );
+  res.json({ message: "Logged in", name: user.name });
+});
+
+function getCurrentUser(req) {
+  const cookieHeader = req.headers.cookie || "";
+  const match = cookieHeader.split("; ").find(c => c.startsWith("session="));
+  if (!match) return null;
+
+  const token = match.slice("session=".length);
+  const user = db
+    .prepare(`
+      SELECT users.id, users.name, users.email
+      FROM sessions
+      JOIN users ON users.id = sessions.user_id
+      WHERE sessions.token = ?
+    `)
+    .get(token);
+
+  return user || null;
+}
+function requireLogin(req, res, next) {
+  const user = getCurrentUser(req);
+  if (!user) {
+    return res.status(401).json({ message: "Please log in first" });
+  }
+  req.user = user;
+  next();
+}
+
+app.get("/me", requireLogin, (req, res) => {
+  const user = getCurrentUser(req);
+  if (!user) {
+    return res.status(401).json({ message: "Not logged in" });
+  }
+  res.json(user);
+});
+
+app.post("/logout", (req, res) => {
+  const cookieHeader = req.headers.cookie || "";
+  const match = cookieHeader.split("; ").find(c => c.startsWith("session="));
+
+  if (match) {
+    db.prepare("DELETE FROM sessions WHERE token = ?").run(match.slice("session=".length));
+  }
+
+  res.setHeader("Set-Cookie", "session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+  res.json({ message: "Logged out" });
 });
 
 app.get("/orders", (req, res) => {
@@ -138,3 +250,8 @@ app.get("/orders", (req, res) => {
 
   res.json(allOrders);
 });
+
+app.listen(3000, function () {
+  console.log("Server running on http://localhost:3000");
+});
+
