@@ -80,7 +80,7 @@ app.get("/products", (req, res) => {
   res.json(rows);
 });
 
-app.delete("/products/:id", requireLogin, (req, res) => {
+app.delete("/products/:id", requireAdmin, (req, res) => {
   const result = db
     .prepare("DELETE FROM products WHERE id = ?")
     .run(req.params.id);
@@ -91,7 +91,7 @@ app.delete("/products/:id", requireLogin, (req, res) => {
   res.json({ message: "Product deleted" });
 });
 
-app.put("/products/:id", requireLogin, (req, res) => {
+app.put("/products/:id", requireAdmin, (req, res) => {
   const { name, price, image } = req.body;
 
   const result = db
@@ -104,7 +104,7 @@ app.put("/products/:id", requireLogin, (req, res) => {
   res.json({ message: "Product updated" });
 });
 
-app.post("/products", requireLogin, (req, res) => {
+app.post("/products", requireAdmin, (req, res) => {
   const { name, price, image } = req.body;
 
   const result = db
@@ -200,7 +200,7 @@ function getCurrentUser(req) {
   const token = match.slice("session=".length);
   const user = db
     .prepare(`
-      SELECT users.id, users.name, users.email
+      SELECT users.id, users.name, users.email, users.role
       FROM sessions
       JOIN users ON users.id = sessions.user_id
       WHERE sessions.token = ?
@@ -213,6 +213,18 @@ function requireLogin(req, res, next) {
   const user = getCurrentUser(req);
   if (!user) {
     return res.status(401).json({ message: "Please log in first" });
+  }
+  req.user = user;
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  const user = getCurrentUser(req);
+  if (!user) {
+    return res.status(401).json({ message: "Please log in first" });
+  }
+  if (user.role !== "admin") {
+    return res.status(403).json({ message: "Admins only" });
   }
   req.user = user;
   next();
