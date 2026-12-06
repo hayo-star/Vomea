@@ -119,11 +119,11 @@ app.get("/products/count", (req, res) => {
   res.json({ count: row.count });
 });
 
-app.post("/orders", (req, res) => {
+app.post("/orders", requireLogin, (req, res) => {
   const { items, total } = req.body;
 
-  const insertOrder = db.prepare("INSERT INTO orders (total) VALUES (?)");
-  const result = insertOrder.run(total);
+  const insertOrder = db.prepare("INSERT INTO orders (total, user_id) VALUES (?, ?)");
+  const result = insertOrder.run(total, req.user.id);
   const orderId = Number(result.lastInsertRowid);
 
   const insertItem = db.prepare(
@@ -250,8 +250,12 @@ app.post("/logout", (req, res) => {
   res.json({ message: "Logged out" });
 });
 
-app.get("/orders", (req, res) => {
-  const allOrders = db.prepare("SELECT * FROM orders").all();
+app.get("/orders", requireLogin, (req, res) => {
+  const allOrders =
+    req.user.role === "admin"
+      ? db.prepare("SELECT * FROM orders").all()
+      : db.prepare("SELECT * FROM orders WHERE user_id = ?").all(req.user.id);
+
   const getItems = db.prepare(
     "SELECT product_name, price FROM order_items WHERE order_id = ?"
   );
