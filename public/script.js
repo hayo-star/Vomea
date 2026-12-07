@@ -52,9 +52,16 @@ button.addEventListener("click", function () {
             body: JSON.stringify({ items: cart, total: cartTotal })
         })
             .then(function (response) {
+                if (response.status === 401) {
+                    message.innerHTML = 'Please <a href="/login.html">log in</a> to place an order.';
+                    return null;
+                }
                 return response.json();
             })
             .then(function (data) {
+                if (!data) {
+                    return;
+                }
                 message.textContent = "Woof! Order #" + data.orderId + " of ₦" + cartTotal + " is processing!";
                 title.textContent = "Thank you for shopping at Vomea";
                 cart = [];
